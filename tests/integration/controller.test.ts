@@ -78,3 +78,29 @@ describe("LabelLayoutController", () => {
     expect(svg.match(/<polyline/g)?.length).toBe(5);
   });
 });
+
+describe("LabelLayoutController: a label the layout does not arrange", () => {
+  it("is drawn at its home, left to the application, with a straight leader from there to its anchor", () => {
+    const camera = new StaticCameraProvider([monoView()]);
+    const labels = new RecordingLabelRenderer();
+    const leaders = new RecordingLeaderRenderer();
+    const controller = new LabelLayoutController({ camera, labelRenderer: labels, leaderRenderer: leaders, scheduler: new EveryFrameScheduler(), engine: { temporal: { enabled: false } } });
+    controller.engine.setAnchorPosition("pin", { x: 0, y: 0, z: 0 });
+    const home = { x: 1, y: 2, z: 0 };
+    controller.addLabel(makeLabel("sign", "pin", { position: home, home, arranged: false, routing: "elbow" }));
+    for (let frame = 0; frame < 3; frame++) controller.tick(1 / 60);
+    const drawn = labels.labels.get("sign")!;
+    expect(drawn.visible).toBe(true);
+    expect(drawn.transform?.position).toEqual(home);
+    expect(drawn.transform?.arranged).toBe(false);
+    const [leader] = [...leaders.leaders.values()];
+    expect(leader!.leader.routing).toBe("straight");
+    expect(leader!.points).toHaveLength(2);
+    expect(leader!.points[0]).toEqual({ x: 0, y: 0, z: 0 });
+    // Its home moved by the application: it is drawn there at once.
+    controller.updateLabel("sign", { home: { x: -1, y: 2, z: 0 } });
+    controller.tick(1 / 60);
+    expect(labels.labels.get("sign")!.transform?.position).toEqual({ x: -1, y: 2, z: 0 });
+    controller.dispose();
+  });
+});

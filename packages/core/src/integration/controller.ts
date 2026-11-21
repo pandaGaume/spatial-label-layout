@@ -175,7 +175,9 @@ export class LabelLayoutController {
     const routers = this.engine.leaderRouters;
     for (const label of this.engine.getLabels()) {
       const anchor = this.engine.getAnchorPosition(label.anchorId);
-      const position = this.interpolator.get(label.id) ?? label.position;
+      // A label the layout does not arrange stands where the application puts it: its home, as it is now.
+      const fixed = label.arranged === false;
+      const position = fixed ? (label.home ?? label.position) : (this.interpolator.get(label.id) ?? label.position);
       // "screen" sizing: the world size follows the view of every frame, not only of every solve, taken where the
       // label is placed around: its home, or else its anchor.
       const resolved = resolveLabelSize(label, ref, label.home ?? anchor ?? position);
@@ -184,7 +186,7 @@ export class LabelLayoutController {
       const frame = orienter.frame(position, ref);
       this.labelRenderer?.updateLabel(
         label.id,
-        { position, right: frame.right, up: frame.up, normal: frame.normal, width: size.width, height: size.height },
+        { position, right: frame.right, up: frame.up, normal: frame.normal, width: size.width, height: size.height, ...(fixed ? { arranged: false as const } : {}) },
         visible,
       );
       const leader = this.engine.getLeader(label.id);

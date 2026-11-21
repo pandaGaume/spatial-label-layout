@@ -79,6 +79,16 @@ A label stands around its anchor by default. With `home`, a world position, it s
 engine.addLabel({ id: "mine", anchorId: "collar", position: home, home, dimensions: { width: 120, height: 24 }, sizing: "screen", priority: 1, visible: true, enabled: true });
 ```
 
+## Groups, and labels the layout does not arrange
+
+A label may name a `group`. Labels of different groups ignore each other: they neither push one another apart nor declutter one another, and their leaders are not uncrossed. Labels without a group share the group `""`. One layout thus lays out the labels of several projects of a scene, each among its own.
+
+A label with `arranged: false` is placed and oriented by the application, at its `home` (or its position). The layout does not move it and it takes part in no collision; it keeps its visibility rules and its leader, always straight, from where it stands to its anchor. The renderer leaves its node alone.
+
+```ts
+engine.addLabel({ id: "sign", anchorId: "door", position: home, home, dimensions: { width: 2, height: 0.5 }, priority: 1, visible: true, enabled: true, group: "site-a", arranged: false });
+```
+
 ## The `SPACEXR_label` glTF extension
 
 The core defines the glTF node extension that declares a label, so that every adapter reads it the same way: the `SpaceXrLabel` type and its parts, the defaults, `parseSpaceXrLabel` (which throws on a malformed value), and the helpers `isLabelId` and `cloneJson`. Reading and writing glTF files belongs to the adapters; [`@spacexr/spatial-label-layout-babylon`](https://www.npmjs.com/package/@spacexr/spatial-label-layout-babylon) documents the properties.

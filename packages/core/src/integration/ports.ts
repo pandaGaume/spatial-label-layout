@@ -37,6 +37,11 @@ export interface BillboardTransform {
   /** World size (already includes the billboard scale factor). */
   width: number;
   height: number;
+  /**
+   * False for a label the layout does not arrange: the application places,
+   * orients and shows its node, which the renderer leaves alone.
+   */
+  arranged?: false;
 }
 
 /** Brief: BabylonBillboardAdapter. Owns the native label meshes. */

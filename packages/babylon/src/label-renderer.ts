@@ -66,6 +66,8 @@ const AXIS_Z = new Vector3();
  */
 export class BabylonLabelRenderer implements LabelRenderer {
   private readonly nodes = new Map<string, BabylonLabelNode>();
+  /** The labels whose node this renderer drives: those the layout arranges. */
+  private readonly driven = new Set<string>();
   readonly orientation: BabylonLabelOrientation;
 
   constructor(private readonly options: BabylonLabelRendererOptions) {
@@ -80,20 +82,32 @@ export class BabylonLabelRenderer implements LabelRenderer {
   createLabel(label: Readonly<SpatialLabel>): void {
     this.removeLabel(label.id);
     const entry = this.options.create(label);
+    this.nodes.set(label.id, entry);
+    // A label the layout does not arrange is the application's: its node is left as it is.
+    if (label.arranged !== false) this.drive(label.id, entry);
+  }
+
+  /** Takes the node of a label the layout arranges: its billboard, and nothing shown before it is placed. */
+  private drive(id: string, entry: BabylonLabelNode): void {
     entry.node.rotationQuaternion ??= new Quaternion();
     if (this.orientation === "native") {
       // Babylon.js applies the billboard after the local rotation of the node, which must stay neutral.
       entry.node.rotationQuaternion.copyFromFloats(0, 0, 0, 1);
       entry.node.billboardMode = BILLBOARDMODE_ALL;
     }
-    // Nothing shows before the layout placed the label.
     entry.node.setEnabled(false);
-    this.nodes.set(label.id, entry);
+    this.driven.add(id);
   }
 
   updateLabel(id: string, transform: BillboardTransform, visible: boolean): void {
     const entry = this.nodes.get(id);
     if (!entry) return;
+    if (transform.arranged === false) {
+      // The application places, orients and shows it: only the billboard this renderer gave it is taken back.
+      if (this.driven.delete(id) && this.orientation === "native") entry.node.billboardMode = 0;
+      return;
+    }
+    if (!this.driven.has(id)) this.drive(id, entry);
     const node = entry.node;
     node.setEnabled(visible);
     if (!visible) return;
@@ -127,6 +141,7 @@ export class BabylonLabelRenderer implements LabelRenderer {
     const entry = this.nodes.get(id);
     if (!entry) return;
     this.nodes.delete(id);
+    this.driven.delete(id);
     if (entry.dispose) entry.dispose();
     else entry.node.dispose();
   }

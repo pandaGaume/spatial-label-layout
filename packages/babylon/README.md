@@ -107,6 +107,8 @@ A label is an object made to be read. The origin of its node is where it stands.
 | `leader` | The style of the line that links the label to its anchor. Without `anchor`, it also makes the origin of the node the anchor. |
 | `anchor` | The point the label names: `position` in the frame of the parent of the node, and `ground` (`{ offset }`) to stand it on the displayed ground. |
 | `priority` | Labels of higher priority move less and are hidden last. Defaults to 1. |
+| `group` | The group the label is laid out in: labels of different groups neither push one another apart nor declutter one another. Defaults to one group for all. |
+| `arranged` | `false`: a label with a leader stays on its node, presented as a label without a leader (`facing`, `size`); only its leader, straight, and the mark of its anchor are drawn. Defaults to true. |
 | `id` | Identity of the label, apart from the names of its node and meshes: a UUID, read and written in lower case. |
 | `type` | What kind of label it is, in the words of the application: `photo360`, `place`... |
 | `userData` | A JSON object the application attaches to the label, carried as it is. |
@@ -150,7 +152,7 @@ How the runtime presents a label:
 - **Overlay.** The meshes of the label go to a rendering group drawn last on a cleared depth buffer. Overlays are drawn back to front, the depth buffer cleared between two of them: each one covers those behind it, and its own parts still hide one another.
 - **Leader.** A label with an anchor is handed to a `BabylonLabelLayout`. It stands on its node when nothing is in the way, is moved around it where it would cover another label, the least important ones hidden where they cannot all fit, and the leader is drawn to the anchor. The runtime draws the anchor mark, and stands an anchor with `ground` on the ground the `ground` option of `LabelRuntime` gives. An anchor the scene hides (the `hides` option) takes its leader and its mark away; the label stays while its own place shows.
 
-Limits: a label with a leader always faces the screen, since the layout places a rectangle of the screen; leaders share one width, that of the first label that has one; a mesh shared by several nodes is one Babylon mesh with instances, drawn in one rendering group; in a headset, how a pixel maps to an angle of view is not settled.
+Limits: a label with a leader the layout arranges always faces the screen, since the layout places a rectangle of the screen (one with `arranged: false` keeps its own orientation); leaders share one width, that of the first label that has one; a mesh shared by several nodes is one Babylon mesh with instances, drawn in one rendering group; in a headset, how a pixel maps to an angle of view is not settled.
 
 ## The pieces
 

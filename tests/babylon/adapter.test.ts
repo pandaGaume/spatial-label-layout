@@ -205,3 +205,43 @@ describe.each([
     expect(scene.onBeforeRenderObservable.hasObservers()).toBe(false);
   });
 });
+
+describe("BabylonLabelLayout: a label the layout does not arrange", () => {
+  it("leaves its node to the application and draws its leader, straight, from the pin", () => {
+    const { scene } = makeScene(true);
+    const object = makeNode(scene, "+z");
+    // Placed, turned and scaled by the application, and shown.
+    object.node.position.set(2, 1, 0);
+    object.node.rotationQuaternion = Quaternion.RotationAxis(Vector3.Up(), 0.7);
+    object.node.scaling.set(0.5, 0.5, 0.5);
+    const layout = new BabylonLabelLayout({
+      scene,
+      labels: { create: () => object, orientation: "native" },
+      autoTick: false,
+      scheduler: new EveryFrameScheduler(),
+      engine: { temporal: { enabled: false } },
+    });
+    layout.engine.setAnchorPosition("pin", { x: 0, y: 0, z: 0 });
+    const home = { x: 2, y: 1, z: 0 };
+    layout.controller.addLabel({ id: "label", anchorId: "pin", position: home, home, dimensions: PIXELS, sizing: "screen", priority: 1, visible: true, enabled: true, routing: "elbow", arranged: false });
+    for (let frame = 0; frame < 3; frame++) layout.tick(1 / 60);
+    const node = object.node;
+    expect(node.isEnabled()).toBe(true);
+    expect(node.billboardMode).toBe(0);
+    expect(node.position.asArray()).toEqual([2, 1, 0]);
+    expect(Quaternion.RotationAxis(Vector3.Up(), 0.7).equalsWithEpsilon(node.rotationQuaternion!, 1e-9)).toBe(true);
+    expect(node.scaling.asArray()).toEqual([0.5, 0.5, 0.5]);
+    const segments = layout.leaders!.get(layout.engine.getLeader("label")!.id)!.filter((mesh) => mesh.isEnabled());
+    expect(segments).toHaveLength(1);
+    expect(worldOf(segments[0]!, 0, -0.5, 0).length()).toBeLessThan(1e-6);
+
+    // Arranged again, the layout takes its node: Babylon.js turns it; left again, its billboard is taken back.
+    layout.controller.updateLabel("label", { arranged: true });
+    layout.tick(1 / 60);
+    expect(node.billboardMode).toBe(7);
+    layout.controller.updateLabel("label", { arranged: false });
+    layout.tick(1 / 60);
+    expect(node.billboardMode).toBe(0);
+    layout.dispose();
+  });
+});

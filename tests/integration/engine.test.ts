@@ -408,3 +408,69 @@ describe("SpatialLabelLayoutEngine: occlusion", () => {
     expect(r.placements[0]?.visible).toBe(true); // visibility is a separate decision from occlusion
   });
 });
+
+describe("SpatialLabelLayoutEngine: groups and labels it does not arrange", () => {
+  /** Labels on one pin, each in the group given: the overlapping pairs once solved. */
+  const solveOnOnePin = (groups: readonly (string | undefined)[]) => {
+    const engine = new SpatialLabelLayoutEngine({ temporal: { enabled: false } });
+    engine.setAnchorPosition("pin", { x: 0, y: 0, z: 0 });
+    // Placed where they are given, all on the same spot: only the solver may set them apart.
+    groups.forEach((group, i) => engine.addLabel(makeLabel(`l${i}`, "pin", { position: { x: 0, y: 1, z: 0 }, ...(group !== undefined ? { group } : {}) })));
+    const result = engine.solve(ctx());
+    const positions = engine.getLabels().map((label) => label.position);
+    return { engine, result, positions };
+  };
+
+  it("sets apart the labels of one group, not those of two groups", () => {
+    const same = solveOnOnePin(["a", "a"]);
+    expect(same.result.unresolvedCollisions).toBe(0);
+    expect(same.result.placements.every((p) => p.visible)).toBe(true);
+
+    // Two groups on one pin: they ignore each other, neither moved for the other nor decluttered.
+    const apart = new SpatialLabelLayoutEngine({ temporal: { enabled: false }, initialization: "provided" });
+    apart.setAnchorPosition("pin", { x: 0, y: 0, z: 0 });
+    apart.addLabel(makeLabel("a", "pin", { position: { x: 0, y: 1, z: 0 }, group: "site-a" }));
+    apart.addLabel(makeLabel("b", "pin", { position: { x: 0, y: 1, z: 0 }, group: "site-b" }));
+    const result = apart.solve(ctx());
+    expect(result.unresolvedCollisions).toBe(0);
+    expect(result.placements.every((p) => p.visible)).toBe(true);
+    const [a, b] = apart.getLabels();
+    expect(Math.hypot(a!.position.x - b!.position.x, a!.position.y - b!.position.y, a!.position.z - b!.position.z)).toBeLessThan(1e-6);
+    expect(apart.inspect(ctx()).views[0]?.collidingPairs).toEqual([]);
+  });
+
+  it("keeps a label it does not arrange at its home: it pushes no one, and keeps its visibility rules", () => {
+    const engine = new SpatialLabelLayoutEngine({ temporal: { enabled: false }, anchorOutOfView: "hide" });
+    engine.setAnchorPosition("pin", { x: 0, y: 0, z: 0 });
+    const home = { x: 0.2, y: 1, z: 0 };
+    engine.addLabel(makeLabel("fixed", "pin", { position: home, home, arranged: false }));
+    engine.addLabel(makeLabel("free", "pin", { position: home, home }));
+    const result = engine.solve(ctx());
+    const fixed = engine.getLabel("fixed")!;
+    expect(fixed.position).toEqual(home);
+    expect(result.placements.find((p) => p.id === "fixed")).toMatchObject({ visible: true, position: home });
+    // It takes no part in collisions: the other label is placed as if it were alone.
+    const alone = new SpatialLabelLayoutEngine({ temporal: { enabled: false }, anchorOutOfView: "hide" });
+    alone.setAnchorPosition("pin", { x: 0, y: 0, z: 0 });
+    alone.addLabel(makeLabel("free", "pin", { position: home, home }));
+    alone.solve(ctx());
+    expect(engine.getLabel("free")!.position).toEqual(alone.getLabel("free")!.position);
+    expect(result.diagnostics?.collidingPairs).toEqual([]);
+    // Its leader is straight, whatever the routing asked.
+    expect(engine.getLeader("fixed")?.routing).toBe("straight");
+    engine.updateLabel("fixed", { routing: "elbow" });
+    expect(engine.getLeader("fixed")?.routing).toBe("straight");
+    // The camera turned away from its home: it is hidden, as any label.
+    const away = engine.solve(ctx(monoView({ x: 0, y: 6, z: 14 }, { x: 0, y: 6, z: 40 })));
+    expect(away.placements.find((p) => p.id === "fixed")?.visible).toBe(false);
+    // Arranged again: the layout places it, and its leader takes its routing back.
+    engine.updateLabel("fixed", { arranged: true });
+    expect(engine.getLeader("fixed")?.routing).toBe("elbow");
+  });
+
+  it("rejects a group that is no string and an arrangement that is no boolean", () => {
+    const engine = new SpatialLabelLayoutEngine();
+    expect(() => engine.addLabel(makeLabel("a", "pin", { group: 3 as never }))).toThrow(TypeError);
+    expect(() => engine.addLabel(makeLabel("b", "pin", { arranged: "no" as never }))).toThrow(TypeError);
+  });
+});

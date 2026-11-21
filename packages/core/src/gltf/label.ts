@@ -54,6 +54,17 @@ export interface SpaceXrLabel {
   /** Labels of higher priority move less and are hidden last. Default: `DEFAULT_LABEL_PRIORITY`. */
   priority?: number;
   /**
+   * The group the label is laid out in, with a leader: labels of different groups neither push one another apart
+   * nor declutter one another. Default: one group for all.
+   */
+  group?: string;
+  /**
+   * Whether the layout arranges a label with a leader (default: true). A label it does not arrange stays on its
+   * node, presented as a label without a leader is (`facing`, `size`), and only its leader and the mark of its
+   * anchor are drawn, the leader straight.
+   */
+  arranged?: boolean;
+  /**
    * Identity of the label, apart from the name of its node or of its meshes: a UUID (RFC 9562), kept in
    * lower case. An application ties data of its own to the label through it.
    */
@@ -164,6 +175,14 @@ export const parseSpaceXrLabel = (value: unknown): SpaceXrLabel => {
   if (value.priority !== undefined) {
     if (typeof value.priority !== "number" || !Number.isFinite(value.priority)) throw new Error("priority must be a finite number.");
     label.priority = value.priority;
+  }
+  if (value.group !== undefined) {
+    if (typeof value.group !== "string" || value.group.length === 0) throw new Error("group must be a non-empty string.");
+    label.group = value.group;
+  }
+  if (value.arranged !== undefined) {
+    if (typeof value.arranged !== "boolean") throw new Error("arranged must be a boolean.");
+    label.arranged = value.arranged;
   }
   if (value.id !== undefined) {
     if (typeof value.id !== "string" || !isLabelId(value.id)) throw new Error("id must be a UUID: 32 hexadecimal digits grouped 8-4-4-4-12.");

@@ -40,3 +40,15 @@ describe("SPACEXR_label: identity and data of the application", () => {
     expect(() => cloneJson({ f: () => 1 } as never)).toThrow(/JSON/);
   });
 });
+
+describe("SPACEXR_label: group and arrangement", () => {
+  it("reads a group and whether the layout arranges the label", () => {
+    expect(parseSpaceXrLabel({ group: "site-a", arranged: false })).toEqual({ group: "site-a", arranged: false });
+    expect(parseSpaceXrLabel({ arranged: true })).toEqual({ arranged: true });
+  });
+
+  it("rejects an empty or non-string group and a non-boolean arrangement", () => {
+    for (const group of ["", 3, null]) expect(() => parseSpaceXrLabel({ group })).toThrow(/group/);
+    for (const arranged of ["no", 0, null]) expect(() => parseSpaceXrLabel({ arranged })).toThrow(/arranged/);
+  });
+});

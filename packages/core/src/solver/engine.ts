@@ -161,7 +161,12 @@ interface Baseline {
 /** Label fields that only change how a label is drawn: they leave the layout as it is. */
 const DRAWING_KEYS: ReadonlySet<string> = new Set(["userData", "routing", "leaderHidden"]);
 /** Label fields that change where a label stands or how much room it takes. */
-const GEOMETRY_KEYS: ReadonlySet<string> = new Set(["position", "home", "dimensions", "sizing", "priority"]);
+const GEOMETRY_KEYS: ReadonlySet<string> = new Set(["position", "home", "dimensions", "sizing", "priority", "group", "arranged"]);
+
+/** The group a label is laid out in: labels of different groups ignore each other. */
+const groupOf = (label: SpatialLabel): string => label.group ?? "";
+/** The leader routing of a label: always straight for one the layout does not arrange. */
+const routingOf = (label: SpatialLabel, fallback: LeaderRouting): LeaderRouting => (label.arranged === false ? "straight" : (label.routing ?? fallback));
 
 /** The label collides, is occluded or stands out of view. */
 const hasDefect = (ev: Evaluation, id: string): boolean => ev.colliding.has(id) || ev.outOfView.has(id) || ev.occluded.has(id);
@@ -268,7 +273,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
       dimensions: { ...label.dimensions },
       ...(label.home ? { home: clone(label.home) } : {}),
     };
-    const leader = this.graph.add(label.id, label.anchorId, label.routing ?? this.config.defaultRouting);
+    const leader = this.graph.add(label.id, label.anchorId, routingOf(label, this.config.defaultRouting));
     this.records.set(label.id, {
       label: copy,
       leader,
@@ -311,7 +316,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
       rec.position = clone(patch.position);
       rec.placed = true;
     }
-    if (patch.routing) this.graph.setRouting(id, patch.routing);
+    if (patch.routing || "arranged" in patch) this.graph.setRouting(id, routingOf(next, this.config.defaultRouting));
     // What only changes how a label is drawn leaves the layout as it is.
     const keys = Object.keys(patch).filter((k) => !DRAWING_KEYS.has(k));
     if (keys.length > 0) this.dirty = true;
@@ -509,6 +514,15 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
         if (!size) {
           // A pixel size has no world equivalent at a point the reference view cannot see.
           hidden.set(rec.label.id, "anchor-behind-camera");
+          continue;
+        }
+        // A label the layout does not arrange stands at its home, where the application puts it: it shows by the
+        // same rules, and takes part in nothing else.
+        if (rec.label.arranged === false) {
+          rec.position = clone(rec.label.home ?? rec.label.position);
+          rec.placed = true;
+          rec.size = size;
+          rec.offset = null;
           continue;
         }
         // "screen" sizing: start from where the label stood on screen, not from where it stood in the world.
@@ -738,7 +752,8 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     for (const view of views) {
       const labels: LabelSnapshot[] = [];
       const rects: Array<Rect2 | null> = [];
-      const segs: Array<{ id: string; s: Segment2[] }> = [];
+      const rectGroups: string[] = [];
+      const segs: Array<{ id: string; s: Segment2[]; group: string }> = [];
       for (const rec of this.records.values()) {
         // The point the label is placed around: its home, or else its anchor.
         const anchorWorld = rec.label.home ?? this.anchors.get(rec.label.anchorId)?.world ?? null;
@@ -772,8 +787,11 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
         };
         if (reason !== undefined) snap.hiddenReason = reason;
         labels.push(snap);
-        rects.push(visible && pb.valid ? pb.rect : null);
-        if (visible && leader) segs.push({ id: rec.label.id, s: toSegments(leader) });
+        // A label the layout does not arrange collides with nothing.
+        const arranged = rec.label.arranged !== false;
+        rects.push(visible && arranged && pb.valid ? pb.rect : null);
+        rectGroups.push(groupOf(rec.label));
+        if (visible && arranged && leader) segs.push({ id: rec.label.id, s: toSegments(leader), group: groupOf(rec.label) });
       }
       const collidingPairs: Array<[string, string]> = [];
       const tol = this.config.collisionTolerancePx;
@@ -783,6 +801,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
         if (r) rectIndex.insert(i, inflate(r, -tol / 2));
       });
       rectIndex.forEachOverlappingPair((i, j) => {
+        if (rectGroups[i] !== rectGroups[j]) return;
         collidingPairs.push([(labels[i] as LabelSnapshot).id, (labels[j] as LabelSnapshot).id]);
         (labels[i] as LabelSnapshot).colliding = true;
         (labels[j] as LabelSnapshot).colliding = true;
@@ -792,9 +811,9 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
       segIndex.clear();
       segs.forEach((s, i) => segIndex.insert(i, polylineBounds(s.s)));
       segIndex.forEachOverlappingPair((i, j) => {
-        const si = segs[i] as { id: string; s: Segment2[] };
-        const sj = segs[j] as { id: string; s: Segment2[] };
-        if (polylinesCross(si.s, sj.s)) crossingPairs.push([si.id, sj.id]);
+        const si = segs[i] as { id: string; s: Segment2[]; group: string };
+        const sj = segs[j] as { id: string; s: Segment2[]; group: string };
+        if (si.group === sj.group && polylinesCross(si.s, sj.s)) crossingPairs.push([si.id, sj.id]);
       });
       const vs: ViewSnapshot = { viewIndex: view.index, viewport: view.viewport, labels, collidingPairs, crossingPairs };
       if (view.id !== undefined) vs.viewId = view.id;
@@ -969,32 +988,37 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     work: readonly Work[],
     ref: ResolvedView,
     include: (w: Work) => boolean,
-  ): { index: SpatialIndex2D; rects: Rect2[]; insert: (r: Rect2) => number; ids: Map<Work, number> } {
+  ): { index: SpatialIndex2D; rects: Rect2[]; groups: string[]; insert: (r: Rect2, group: string) => number; ids: Map<Work, number> } {
     const cfg = this.config;
     const index: SpatialIndex2D = cfg.spatialIndex();
     index.clear();
     const rects: Rect2[] = [];
+    // The group of each rectangle: a label only meets the rectangles of its own group.
+    const groups: string[] = [];
     const ids = new Map<Work, number>();
-    const insert = (r: Rect2): number => {
+    const insert = (r: Rect2, group: string): number => {
       index.insert(rects.length, r);
       rects.push(r);
+      groups.push(group);
       return rects.length - 1;
     };
     for (const w of work) {
       if (!include(w)) continue;
       const pb = projectBillboard(ref, w.pos, w.frame, w.size);
-      if (pb.valid) ids.set(w, insert(inflate(pb.rect, cfg.paddingPx / 2)));
+      if (pb.valid) ids.set(w, insert(inflate(pb.rect, cfg.paddingPx / 2), groupOf(w.rec.label)));
     }
     if (cfg.avoidAnchors) {
       const seen = new Set<string>();
       for (const w of work) {
-        if (seen.has(w.anchorId)) continue;
-        seen.add(w.anchorId);
+        const group = groupOf(w.rec.label);
+        const key = `${w.anchorId}\u0000${group}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
         const r = this.obstacleRect(ref, w.anchor);
-        if (r) insert(r);
+        if (r) insert(r, group);
       }
     }
-    return { index, rects, insert, ids };
+    return { index, rects, groups, insert, ids };
   }
 
   /**
@@ -1009,6 +1033,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     views: readonly ResolvedView[],
     index: SpatialIndex2D,
     rects: readonly Rect2[],
+    groups: readonly string[],
     bias: number,
     bestSoFar: number,
     skip?: ReadonlySet<number>,
@@ -1018,9 +1043,10 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     const pb = projectBillboard(ref, c, cfg.orienter.frame(c, ref), size);
     if (!pb.valid) return null;
     const r = inflate(pb.rect, cfg.paddingPx / 2);
+    const group = groupOf(w.rec.label);
     let cost = bias;
     index.query(r, (id) => {
-      if (!skip?.has(id)) cost += overlapArea(r, rects[id] as Rect2) * cfg.weights.overlap;
+      if (!skip?.has(id) && groups[id] === group) cost += overlapArea(r, rects[id] as Rect2) * cfg.weights.overlap;
     });
     const area = (pb.rect.maxX - pb.rect.minX) * (pb.rect.maxY - pb.rect.minY);
     if (cfg.keepInViewport) cost += (area - overlapArea(pb.rect, inflate(ref.bounds, -cfg.viewportMarginPx))) * cfg.weights.overlap * 2;
@@ -1037,12 +1063,13 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     views: readonly ResolvedView[],
     index: SpatialIndex2D,
     rects: readonly Rect2[],
+    groups: readonly string[],
     skip?: ReadonlySet<number>,
   ): { pos: Vec3; rect: Rect2; cost: number } | null {
     let best: { pos: Vec3; rect: Rect2; cost: number } | null = null;
     for (let k = 0; k < candidates.length; k++) {
       const c = candidates[k] as Vec3;
-      const scored = this.placementCost(w, c, ref, views, index, rects, k * 1e-3, best?.cost ?? Infinity, skip);
+      const scored = this.placementCost(w, c, ref, views, index, rects, groups, k * 1e-3, best?.cost ?? Infinity, skip);
       if (!scored) continue;
       if (!best || scored.cost < best.cost) best = { pos: c, ...scored };
       if (best.cost < 1e-2) break;
@@ -1079,14 +1106,14 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     }
     if (pending.length === 0) return 0;
     const isPending = new Set(pending);
-    const { index, rects, insert } = this.buildPlacementIndex(work, ref, (w) => !isPending.has(w));
+    const { index, rects, groups, insert } = this.buildPlacementIndex(work, ref, (w) => !isPending.has(w));
     pending.sort((a, b) => b.rec.label.priority - a.rec.label.priority || (a.id < b.id ? -1 : 1));
 
     for (const w of pending) {
-      const best = this.bestCandidate(w, this.generateCandidates(w, ref, [1]), ref, views, index, rects);
+      const best = this.bestCandidate(w, this.generateCandidates(w, ref, [1]), ref, views, index, rects, groups);
       if (best) {
         w.pos = best.pos;
-        insert(best.rect);
+        insert(best.rect, groupOf(w.rec.label));
       } else {
         w.pos = addScaled(w.pullTarget, cfg.orienter.frame(w.pullTarget, ref).up, w.size.height);
       }
@@ -1113,22 +1140,23 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     }
     if (movers.size === 0) return 0;
     // One index per round; a mover's stale rectangle is skipped and its new one appended.
-    const { index, rects, insert, ids } = this.buildPlacementIndex(work, ref, () => true);
+    const { index, rects, groups, insert, ids } = this.buildPlacementIndex(work, ref, () => true);
     const skip = new Set<number>();
     let moved = 0;
     for (const w of movers) {
       const own = ids.get(w);
       if (own !== undefined) skip.add(own);
-      const current = this.placementCost(w, w.pos, ref, views, index, rects, 0, Infinity, skip);
-      const best = this.bestCandidate(w, this.generateCandidates(w, ref, [1, 2.5, 4, 6]), ref, views, index, rects, skip);
+      const group = groupOf(w.rec.label);
+      const current = this.placementCost(w, w.pos, ref, views, index, rects, groups, 0, Infinity, skip);
+      const best = this.bestCandidate(w, this.generateCandidates(w, ref, [1, 2.5, 4, 6]), ref, views, index, rects, groups, skip);
       if (best && (!current || best.cost < current.cost - 1e-6)) {
         w.pos = best.pos;
         w.frame = this.config.orienter.frame(w.pos, ref);
-        insert(best.rect);
+        insert(best.rect, group);
         this.markJumped("collision", w.id, [w]);
         moved++;
       } else if (current) {
-        insert(current.rect);
+        insert(current.rect, group);
       }
     }
     return moved;
@@ -1256,20 +1284,27 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
           if (rects[i]) index.insert(i, rects[i] as Rect2);
         }
         const obstacles: Rect2[] = [];
+        const obstacleGroups: string[] = [];
         if (cfg.avoidAnchors) {
           const seen = new Set<string>();
           for (const w of work) {
-            if (seen.has(w.anchorId)) continue;
-            seen.add(w.anchorId);
+            const group = groupOf(w.rec.label);
+            const key = `${w.anchorId}\u0000${group}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
             const r = this.obstacleRect(view, w.anchor);
             if (r) {
               index.insert(n + obstacles.length, r);
               obstacles.push(r);
+              obstacleGroups.push(group);
             }
           }
         }
         index.forEachOverlappingPair((a, b) => {
           if (a >= n) return; // obstacle-obstacle
+          // Labels of different groups, and a label and the pins of another group, ignore each other.
+          const group = groupOf((work[a] as Work).rec.label);
+          if ((b >= n ? obstacleGroups[b - n] : groupOf((work[b] as Work).rec.label)) !== group) return;
           const ra = rects[a] as Rect2;
           if (b >= n) {
             const t = minimumTranslation(ra, obstacles[b - n] as Rect2);
@@ -1465,6 +1500,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     });
     const out: Array<[number, number]> = [];
     index.forEachOverlappingPair((i, j) => {
+      if (groupOf((work[i] as Work).rec.label) !== groupOf((work[j] as Work).rec.label)) return;
       const si = segs[i], sj = segs[j];
       if (si && sj && polylinesCross(si, sj)) out.push([i, j]);
     });
@@ -1479,7 +1515,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
     this.observeDefects("occlusion", occluded.map((w) => w.id));
     const movers = occluded.filter((w) => this.mayReorganize("occlusion", w.id, [w])).slice(0, cfg.maxOcclusionRelocations);
     if (movers.length === 0) return 0;
-    const { index, rects, insert, ids } = this.buildPlacementIndex(work, ref, () => true);
+    const { index, rects, groups, insert, ids } = this.buildPlacementIndex(work, ref, () => true);
     const skip = new Set<number>();
     let moved = 0;
     for (const w of movers) {
@@ -1489,7 +1525,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
       const candidates = this.generateCandidates(w, ref, [1, 2]);
       for (let k = 0; k < candidates.length; k++) {
         const c = candidates[k] as Vec3;
-        const scored = this.placementCost(w, c, ref, [], index, rects, distance(c, w.pos) * 1e-3, best?.cost ?? Infinity, skip);
+        const scored = this.placementCost(w, c, ref, [], index, rects, groups, distance(c, w.pos) * 1e-3, best?.cost ?? Infinity, skip);
         if (!scored || (best && scored.cost >= best.cost)) continue;
         if (this.isOccluded(c, views)) continue;
         best = { pos: c, ...scored };
@@ -1497,7 +1533,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
       if (best) {
         w.pos = best.pos;
         w.frame = cfg.orienter.frame(w.pos, ref);
-        insert(best.rect);
+        insert(best.rect, groupOf(w.rec.label));
         this.markJumped("occlusion", w.id, [w]);
         moved++;
       }
@@ -1538,6 +1574,7 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
       }
       let collisions = 0;
       index.forEachOverlappingPair((i, j) => {
+        if (groupOf((work[i] as Work).rec.label) !== groupOf((work[j] as Work).rec.label)) return;
         const a = (work[i] as Work).id;
         const b = (work[j] as Work).id;
         const key = a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
@@ -1603,13 +1640,17 @@ export class SpatialLabelLayoutEngine implements LabelLayoutEngine {
   }
 
   private densityImpossible(work: Work[], ref: ResolvedView): boolean {
-    let area = 0;
+    // Each group is laid out apart: it alone has to fit in the viewport.
+    const areas = new Map<string, number>();
     for (const w of work) {
       const pb = projectBillboard(ref, w.pos, w.frame, w.size);
-      if (pb.valid) area += (pb.rect.maxX - pb.rect.minX + this.config.paddingPx) * (pb.rect.maxY - pb.rect.minY + this.config.paddingPx);
+      if (!pb.valid) continue;
+      const group = groupOf(w.rec.label);
+      areas.set(group, (areas.get(group) ?? 0) + (pb.rect.maxX - pb.rect.minX + this.config.paddingPx) * (pb.rect.maxY - pb.rect.minY + this.config.paddingPx));
     }
     const m = this.config.viewportMarginPx * 2;
-    return area > Math.max(0, ref.viewport.width - m) * Math.max(0, ref.viewport.height - m);
+    const usable = Math.max(0, ref.viewport.width - m) * Math.max(0, ref.viewport.height - m);
+    return [...areas.values()].some((area) => area > usable);
   }
 
   private reuseLast(t0: number, reason: string): LayoutResult {
@@ -1697,4 +1738,6 @@ const validateLabel = (label: SpatialLabel): void => {
   }
   if (!Number.isFinite(label.priority)) throw new RangeError(`label "${label.id}": priority must be finite`);
   if (label.home !== undefined && !isFiniteVec3(label.home)) throw new RangeError(`label "${label.id}": home must be a finite position`);
+  if (label.group !== undefined && typeof label.group !== "string") throw new TypeError(`label "${label.id}": group must be a string`);
+  if (label.arranged !== undefined && typeof label.arranged !== "boolean") throw new TypeError(`label "${label.id}": arranged must be a boolean`);
 };

@@ -88,6 +88,20 @@ export interface SpatialLabel {
   enabled: boolean;
   /** Extension: leader routing for this label (default: engine config). */
   routing?: LeaderRouting;
+  /**
+   * Extension: the group the label is laid out in. Labels of different groups
+   * ignore each other: they neither push one another apart nor declutter one
+   * another, and their leaders are not uncrossed. Default: the group `""`.
+   */
+  group?: string;
+  /**
+   * Extension: whether the layout arranges the label (default: true). A label
+   * the layout does not arrange stays at its home (or its position), placed and
+   * oriented by the application: it neither moves nor takes part in collisions
+   * or decluttering. It keeps its visibility rules and its leader, always
+   * straight, from where it stands to its anchor.
+   */
+  arranged?: boolean;
   /** Extension: free payload for adapters (text, style id...). Never read by the solver. */
   userData?: unknown;
 }

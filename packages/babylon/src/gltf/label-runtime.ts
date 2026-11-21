@@ -274,12 +274,19 @@ export class LabelRuntime {
         // An anchor apart from the label may be hidden while the label shows: its leader and its mark go then.
         const anchorHidden = !!entry.label.anchor && !!this.hides?.(laidOut.anchor, eye);
         if (anchorHidden !== laidOut.anchorHidden) this.layout!.engine.updateLabel(laidOut.id, { leaderHidden: (laidOut.anchorHidden = anchorHidden) });
-        // A label whose anchor is elsewhere prefers to stand by its node: the layout is told when the node moves.
-        if (entry.label.anchor && !laidOut.home?.equalsWithEpsilon(place, 1e-6)) {
+        // A label whose anchor is elsewhere prefers to stand by its node, and one not arranged stands there: the layout
+        // is told when the node moves.
+        if ((entry.label.anchor || entry.label.arranged === false) && !laidOut.home?.equalsWithEpsilon(place, 1e-6)) {
           laidOut.home = place.clone();
           this.layout!.engine.updateLabel(laidOut.id, { home: { x: place.x, y: place.y, z: place.z } });
         }
         if (visible !== entry.laidOut.visible) this.layout!.engine.updateLabel(entry.laidOut.id, { visible: (entry.laidOut.visible = visible) });
+        // A label the layout does not arrange is presented here, as a label without a leader: the layout draws its
+        // leader and its mark only.
+        if (entry.label.arranged === false && shown) {
+          body.setEnabled(visible);
+          if (visible) this.present(entry, place, camera);
+        }
         continue;
       }
       if (!shown) continue;
@@ -385,9 +392,10 @@ export class LabelRuntime {
   private layOut(entry: Entry): void {
     const { node, body, label } = entry;
     const leader = label.leader ?? {};
-    if (label.facing !== "screen" && !this.warnedFacing) {
+    const arranged = label.arranged !== false;
+    if (arranged && label.facing !== "screen" && !this.warnedFacing) {
       this.warnedFacing = true;
-      Logger.Warn("SPACEXR_label: a label with a leader faces the screen, whatever its facing.");
+      Logger.Warn("SPACEXR_label: a label with a leader the layout arranges faces the screen, whatever its facing.");
     }
     const id = `label-${entry.order}`;
     const radius = leader.anchorRadius ?? 0;
@@ -410,7 +418,8 @@ export class LabelRuntime {
       position: new Vector3(NaN, NaN, NaN),
       scaling: new Vector3(NaN, NaN, NaN),
       anchor: node.getAbsolutePosition().clone(),
-      home: label.anchor ? node.getAbsolutePosition().clone() : null,
+      // A label not arranged stands on its node: its leader starts there.
+      home: label.anchor || !arranged ? node.getAbsolutePosition().clone() : null,
       groundFrame: -Infinity,
       grounded: null,
       anchorHidden: false,
@@ -434,6 +443,8 @@ export class LabelRuntime {
       priority: label.priority ?? DEFAULT_LABEL_PRIORITY,
       visible: false,
       enabled: true,
+      ...(label.group !== undefined ? { group: label.group } : {}),
+      ...(arranged ? {} : { arranged: false }),
     });
     this.pending.delete(id);
   }
@@ -483,8 +494,8 @@ export class LabelRuntime {
       const { node, body } = entry;
       const laidOut = entry.laidOut!;
       // The layout writes the transform of the body in the frame of the scene, as if it had no parent: it is put
-      // back in the frame of its node, once per transform the layout writes.
-      if (body.isEnabled(false) && !(body.position.equals(laidOut.position) && body.scaling.equals(laidOut.scaling))) {
+      // back in the frame of its node, once per transform the layout writes. One not arranged is presented in `update`.
+      if (entry.label.arranged !== false && body.isEnabled(false) && !(body.position.equals(laidOut.position) && body.scaling.equals(laidOut.scaling))) {
         const world = Matrix.Compose(body.scaling, body.rotationQuaternion!, body.position);
         entry.depth = Math.abs(Vector3.TransformCoordinates(body.position, camera.getViewMatrix()).z);
         world.multiply(node.getWorldMatrix().clone().invert()).decompose(body.scaling, body.rotationQuaternion!, body.position);

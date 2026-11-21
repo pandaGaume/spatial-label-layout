@@ -420,6 +420,31 @@ describe("labels with an anchor of their own", () => {
     expect(mark().isEnabled()).toBe(true);
   });
 
+  it("keeps its node and its orientation when the layout does not arrange it, its leader drawn to its anchor", () => {
+    const { scene, parent, node, runtime } = setUp({ overlay: true, leader: STYLE.leader!, anchor: { position: [-6, -3, 2] }, arranged: false, group: "site" });
+    const anchor = Vector3.TransformCoordinates(new Vector3(-6, -3, 2), parent.computeWorldMatrix(true));
+    const body = runtime.bodyOf(node)!;
+    expect(body.isEnabled()).toBe(true);
+    // It stands on its node, turned as the tile turns it: the layout neither moved it nor turned it to the screen.
+    const turned = new Quaternion();
+    const expected = new Quaternion();
+    const at = new Vector3();
+    body.computeWorldMatrix(true).decompose(undefined, turned, at);
+    node.computeWorldMatrix(true).decompose(undefined, expected);
+    expectVector(at, node.getAbsolutePosition(), 4);
+    expect(Math.abs(Quaternion.Dot(turned, expected))).toBeCloseTo(1, 6);
+    expectVector(node.position, new Vector3(6, 5, 0));
+    // Its leader and the mark of its anchor are drawn.
+    expectVector(scene.meshes.find((mesh) => mesh.name === "label-anchor")!.position, anchor, 4);
+    const segments = scene.meshes.filter((mesh) => mesh.renderingGroupId === 2 && mesh.name !== "label-anchor" && !mesh.name.endsWith("-plate") && mesh.isEnabled());
+    expect(segments).toHaveLength(1);
+    expect(runtime.labelLayout!.engine.getLabels()[0]).toMatchObject({ arranged: false, group: "site" });
+    // It follows its node when it moves.
+    node.position.set(6, 5, -8);
+    for (let frame = 0; frame < 5; frame++) scene.render();
+    expectVector(body.computeWorldMatrix(true).getTranslation(), node.getAbsolutePosition(), 4);
+  });
+
   it("has no leader without an anchor: it stays where its node stands", () => {
     const { scene, node, runtime } = setUp({ facing: "screen", size: { referenceHeight: 1, pixels: 10 } });
     expect(runtime.labelLayout).toBeNull();
@@ -553,6 +578,14 @@ describe("SPACEXR_label in glTF", () => {
     const written = documentOf(glb).nodes.find((item) => item.name === "tag")!;
     expect((written as { translation?: number[] }).translation).toEqual([-4, 5, 6]);
     expect((written.extensions!.SPACEXR_label as SpaceXrLabel).anchor!.position).toEqual([-3, -1, 2]);
+  });
+
+  it("writes and reads back its group and whether the layout arranges it", async () => {
+    const grouped: SpaceXrLabel = { ...TAG, anchor: { position: [3, -1, 2] }, group: "site-a", arranged: false };
+    const glb = await exportGlb(grouped);
+    expect(documentOf(glb).nodes.find((node) => node.name === "tag")?.extensions).toEqual({ SPACEXR_label: grouped });
+    const container = await LoadAssetContainerAsync(glb, makeScene(true).scene, { pluginExtension: ".glb" });
+    expect(getNodeLabel(container.transformNodes.find((node) => node.name === "tag")!)).toEqual(grouped);
   });
 
   it("writes and reads back its id, its type and the data of the application", async () => {
