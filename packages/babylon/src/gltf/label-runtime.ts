@@ -45,6 +45,13 @@ export interface LabelRuntimeOptions {
    */
   layout?: EngineOptions;
   /**
+   * Whether the layout arranges the labels that have a leader. False: every
+   * label stands on its node, its leader straight to its anchor, as one written
+   * with `arranged: false`, and the layout moves none of them. A label written
+   * with `arranged: false` is never arranged. Default: true. See `arrange`.
+   */
+  arrange?: boolean;
+  /**
    * The ground the scene displays, for the anchors that stand on it: writes the
    * point of the ground on the vertical of `position`, raised by `offset`, and
    * returns false where no ground is known yet. The same contract as the ground
@@ -166,6 +173,8 @@ export class LabelRuntime {
   private readonly materials = new Map<string, StandardMaterial>();
   private layoutFrame = -1;
   private warnedFacing = false;
+  /** Whether the layout arranges the labels that do not refuse it. */
+  private arranging: boolean;
 
   /** The runtime of a scene, when it has one. */
   static get(scene: Scene): LabelRuntime | undefined {
@@ -180,6 +189,7 @@ export class LabelRuntime {
     this.overlayGroup = options.overlayRenderingGroupId ?? DEFAULT_OVERLAY_GROUP;
     this.hides = options.hides ? (anchor, eye) => options.hides!(anchor, eye) : undefined;
     this.layoutOptions = options.layout ?? {};
+    this.arranging = options.arrange ?? true;
     this.ground = options.ground;
     this.groundFrames = Math.max(1, options.groundRefreshFrames ?? DEFAULT_GROUND_FRAMES);
     this.observer = scene.onBeforeCameraRenderObservable.add((camera) => this.update(camera));
@@ -190,6 +200,33 @@ export class LabelRuntime {
   /** The layout that places the labels with a leader, once one is attached: for diagnostics. */
   get labelLayout(): BabylonLabelLayout | null {
     return this.layout;
+  }
+
+  /** Whether the layout arranges the labels that have a leader (see `LabelRuntimeOptions.arrange`). */
+  get arrange(): boolean {
+    return this.arranging;
+  }
+
+  /**
+   * Switches the arrangement of the labels on or off, for those attached and
+   * those to come. A label no longer arranged stands on its node from the next
+   * frame; one arranged again is laid out with the others.
+   */
+  set arrange(value: boolean) {
+    if (value === this.arranging) return;
+    this.arranging = value;
+    for (const entry of this.laidOut.values()) {
+      if (entry.label.arranged === false) continue;
+      const laidOut = entry.laidOut!;
+      // One not arranged stands on its node; one arranged again is placed around its anchor, or around its node
+      // when its anchor is elsewhere.
+      laidOut.home = entry.label.anchor || !value ? entry.node.getAbsolutePosition().clone() : null;
+      // The body is written again by whoever presents it now: this runtime, or the layout.
+      laidOut.position.setAll(NaN);
+      laidOut.scaling.setAll(NaN);
+      const home = laidOut.home ? { x: laidOut.home.x, y: laidOut.home.y, z: laidOut.home.z } : undefined;
+      this.layout!.engine.updateLabel(laidOut.id, { arranged: value, home });
+    }
   }
 
   /** The node that holds the content of an attached label, which this runtime places. */
@@ -276,14 +313,14 @@ export class LabelRuntime {
         if (anchorHidden !== laidOut.anchorHidden) this.layout!.engine.updateLabel(laidOut.id, { leaderHidden: (laidOut.anchorHidden = anchorHidden) });
         // A label whose anchor is elsewhere prefers to stand by its node, and one not arranged stands there: the layout
         // is told when the node moves.
-        if ((entry.label.anchor || entry.label.arranged === false) && !laidOut.home?.equalsWithEpsilon(place, 1e-6)) {
+        if ((entry.label.anchor || !this.arranges(entry.label)) && !laidOut.home?.equalsWithEpsilon(place, 1e-6)) {
           laidOut.home = place.clone();
           this.layout!.engine.updateLabel(laidOut.id, { home: { x: place.x, y: place.y, z: place.z } });
         }
         if (visible !== entry.laidOut.visible) this.layout!.engine.updateLabel(entry.laidOut.id, { visible: (entry.laidOut.visible = visible) });
         // A label the layout does not arrange is presented here, as a label without a leader: the layout draws its
         // leader and its mark only.
-        if (entry.label.arranged === false && shown) {
+        if (!this.arranges(entry.label) && shown) {
           body.setEnabled(visible);
           if (visible) this.present(entry, place, camera);
         }
@@ -388,11 +425,16 @@ export class LabelRuntime {
     return (2 * depth * tangent) / height;
   }
 
+  /** Whether the layout arranges a label: the runtime arranges, and the label does not refuse it. */
+  private arranges(label: SpaceXrLabel): boolean {
+    return this.arranging && label.arranged !== false;
+  }
+
   /** Hands a label that has a leader to the layout, with its leader and the mark of its anchor. */
   private layOut(entry: Entry): void {
     const { node, body, label } = entry;
     const leader = label.leader ?? {};
-    const arranged = label.arranged !== false;
+    const arranged = this.arranges(label);
     if (arranged && label.facing !== "screen" && !this.warnedFacing) {
       this.warnedFacing = true;
       Logger.Warn("SPACEXR_label: a label with a leader the layout arranges faces the screen, whatever its facing.");
@@ -495,7 +537,7 @@ export class LabelRuntime {
       const laidOut = entry.laidOut!;
       // The layout writes the transform of the body in the frame of the scene, as if it had no parent: it is put
       // back in the frame of its node, once per transform the layout writes. One not arranged is presented in `update`.
-      if (entry.label.arranged !== false && body.isEnabled(false) && !(body.position.equals(laidOut.position) && body.scaling.equals(laidOut.scaling))) {
+      if (this.arranges(entry.label) && body.isEnabled(false) && !(body.position.equals(laidOut.position) && body.scaling.equals(laidOut.scaling))) {
         const world = Matrix.Compose(body.scaling, body.rotationQuaternion!, body.position);
         entry.depth = Math.abs(Vector3.TransformCoordinates(body.position, camera.getViewMatrix()).z);
         world.multiply(node.getWorldMatrix().clone().invert()).decompose(body.scaling, body.rotationQuaternion!, body.position);

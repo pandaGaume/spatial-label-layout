@@ -259,7 +259,7 @@ describe("labels with a leader", () => {
   const onScreen = (scene: Scene, point: Vector3): Vector3 =>
     Vector3.Project(point, Matrix.Identity(), scene.getTransformMatrix(), scene.activeCamera!.viewport.toGlobal(WIDTH, HEIGHT));
 
-  const setUp = () => {
+  const setUp = (options: ConstructorParameters<typeof LabelRuntime>[1] = {}) => {
     const { scene, camera } = makeScene(true);
     const parent = new TransformNode("tile", scene);
     parent.position.set(4, -2, 1);
@@ -275,7 +275,7 @@ describe("labels with a leader", () => {
       setNodeLabel(node, LABEL);
       return node;
     });
-    const runtime = new LabelRuntime(scene, { overlayRenderingGroupId: 2 });
+    const runtime = new LabelRuntime(scene, { overlayRenderingGroupId: 2, ...options });
     for (const node of nodes) runtime.attach(node);
     const anchors = nodes.map((node) => node.getAbsolutePosition().clone());
     for (let frame = 0; frame < 90; frame++) scene.render();
@@ -341,6 +341,35 @@ describe("labels with a leader", () => {
     expect(runtime.labelLayout!.labels.get("label-0")).toBeUndefined();
     expect(runtime.labelLayout!.labels.get("label-1")).toBeDefined();
     expect(scene.meshes.filter((mesh) => mesh.name === "label-anchor")).toHaveLength(1);
+  });
+
+  it("stand on their node when the runtime does not arrange them, the layout moving none, and are moved apart once it does", () => {
+    const { scene, camera, nodes, runtime, anchors } = setUp({ arrange: false });
+    const layout = runtime.labelLayout!;
+    let iterations = 0;
+    layout.engine.addObserver({ onSolveEnd: (result) => void (iterations += result.iterations) });
+    expect(runtime.arrange).toBe(false);
+    expect(layout.engine.getLabels().every((label) => label.arranged === false)).toBe(true);
+    expect(layout.engine.getLabels().every((label) => layout.engine.getLeader(label.id)?.routing === "straight")).toBe(true);
+    // The camera moves: the labels stay on their anchors, and the layout never relaxes them.
+    for (let frame = 0; frame < 30; frame++) {
+      camera.position.x += 0.2;
+      camera.setTarget(new Vector3(5, -3, 2));
+      scene.render();
+    }
+    const bodies = nodes.map((node) => runtime.bodyOf(node)!);
+    bodies.forEach((body, index) => {
+      expect(body.isEnabled()).toBe(true);
+      expect(Vector3.Distance(onScreen(scene, body.computeWorldMatrix(true).getTranslation()), onScreen(scene, anchors[index]!))).toBeLessThan(1);
+    });
+    expect(iterations).toBe(0);
+
+    runtime.arrange = true;
+    for (let frame = 0; frame < 90; frame++) scene.render();
+    expect(layout.engine.getLabels().every((label) => label.arranged !== false)).toBe(true);
+    const centres = bodies.map((body) => onScreen(scene, body.computeWorldMatrix(true).getTranslation()));
+    expect(Math.abs(centres[0]!.x - centres[1]!.x) >= 40 || Math.abs(centres[0]!.y - centres[1]!.y) >= 20).toBe(true);
+    expect(iterations).toBeGreaterThan(0);
   });
 });
 
