@@ -1,4 +1,5 @@
-import { addScaled } from "../geometry/vec3.js";
+import { addScaled, distance } from "../geometry/vec3.js";
+import { labelDistanceFactors } from "./distance.js";
 import type { LabelDimensions, SpatialLabel, Vec2, Vec3 } from "../types.js";
 import { pixelDeltaToAxes, pixelJacobian, pixelsPerWorldUnit, projectPoint, type ResolvedView } from "./view.js";
 
@@ -20,9 +21,10 @@ export const worldUnitsPerPixel = (view: ResolvedView, p: Vec3): number => {
  * - "screen" sizing: the world size that shows its pixel dimensions at `at`
  *   (normally the anchor). Null when `at` is not in front of the view.
  */
-export const resolveLabelSize = (label: Pick<SpatialLabel, "dimensions" | "sizing">, view: ResolvedView, at: Vec3): LabelDimensions | null => {
+export const resolveLabelSize = (label: Pick<SpatialLabel, "dimensions" | "sizing" | "distance">, view: ResolvedView, at: Vec3): LabelDimensions | null => {
   if (label.sizing !== "screen") return label.dimensions;
-  const scale = worldUnitsPerPixel(view, at);
+  // A label with a distance curve takes fewer pixels the farther it stands.
+  const scale = worldUnitsPerPixel(view, at) * labelDistanceFactors(label.distance, distance(view.position, at)).scale;
   return scale > 0 ? { width: label.dimensions.width * scale, height: label.dimensions.height * scale } : null;
 };
 

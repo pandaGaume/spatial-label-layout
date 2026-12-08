@@ -58,6 +58,19 @@ export interface LabelDimensions {
  */
 export type LabelSizing = "world" | "screen";
 
+/**
+ * How a label changes with its distance from the viewer, so that a far label reads as far: up to `near` it is as
+ * authored; from `far` on its size on screen is multiplied by `scale` and its opacity by `opacity`; between the two
+ * it changes along the logarithm of the distance. Distances in world units; `scale` and `opacity` default to 1. The
+ * scale acts on labels sized on screen only: one sized in the world already shrinks with the distance.
+ */
+export interface LabelDistance {
+  near: number;
+  far: number;
+  scale?: number;
+  opacity?: number;
+}
+
 export interface SpatialLabel {
   id: string;
   /** Immutable once added: the (anchorId, labelId) pair is a topological invariant. */
@@ -80,6 +93,8 @@ export interface SpatialLabel {
   dimensions: LabelDimensions;
   /** Extension: unit of `dimensions` (default "world"). */
   sizing?: LabelSizing;
+  /** Extension: how a label sized on screen shrinks with its distance from the viewer. Default: it does not. */
+  distance?: LabelDistance;
   /** Higher priority labels move less and are hidden last. */
   priority: number;
   /** User visibility toggle. Hidden labels do not take part in collisions. */

@@ -1,3 +1,6 @@
+import { parseLabelDistance } from "../projection/distance.js";
+import type { LabelDistance } from "../types.js";
+
 /** Name of the glTF node extension that makes a node a label. */
 export const SPACEXR_LABEL = "SPACEXR_label";
 
@@ -45,6 +48,11 @@ export interface SpaceXrLabel {
   facing?: "screen";
   /** The size the label keeps on screen. Without it, it keeps its metric size. */
   size?: SpaceXrLabelSize;
+  /**
+   * How the label changes with its distance from the viewer, in metres: its size on screen, when it has `size`, and
+   * its opacity. Without it, it keeps both.
+   */
+  distance?: LabelDistance;
   /** Draws the label over the rest of the scene, never occluded. Default: false. */
   overlay?: boolean;
   /** The style of the leader. Without `anchor`, it also makes the origin of the node the anchor of the label. */
@@ -136,6 +144,7 @@ export const parseSpaceXrLabel = (value: unknown): SpaceXrLabel => {
     if (!isRecord(value.size)) throw new Error("size must be an object.");
     label.size = { referenceHeight: positive(value.size.referenceHeight, "size.referenceHeight"), pixels: positive(value.size.pixels, "size.pixels") };
   }
+  if (value.distance !== undefined) label.distance = parseLabelDistance(value.distance);
   if (value.overlay !== undefined) {
     if (typeof value.overlay !== "boolean") throw new Error("overlay must be a boolean.");
     label.overlay = value.overlay;

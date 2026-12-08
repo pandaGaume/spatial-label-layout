@@ -42,6 +42,7 @@ class SpaceXrLabelExporter implements IGLTFExporterExtensionV2 {
       const written = {
         ...rest,
         ...(label.size ? { size: { ...label.size } } : {}),
+        ...(label.distance ? { distance: { ...label.distance } } : {}),
         ...(label.leader ? { leader: { ...label.leader } } : {}),
         ...(anchor ? { anchor } : {}),
         ...(id !== undefined && isLabelId(id) ? { id: id.toLowerCase() } : {}),

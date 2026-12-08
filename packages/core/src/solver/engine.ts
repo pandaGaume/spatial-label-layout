@@ -161,7 +161,7 @@ interface Baseline {
 /** Label fields that only change how a label is drawn: they leave the layout as it is. */
 const DRAWING_KEYS: ReadonlySet<string> = new Set(["userData", "routing", "leaderHidden"]);
 /** Label fields that change where a label stands or how much room it takes. */
-const GEOMETRY_KEYS: ReadonlySet<string> = new Set(["position", "home", "dimensions", "sizing", "priority", "group", "arranged"]);
+const GEOMETRY_KEYS: ReadonlySet<string> = new Set(["position", "home", "dimensions", "sizing", "distance", "priority", "group", "arranged"]);
 
 /** The group a label is laid out in: labels of different groups ignore each other. */
 const groupOf = (label: SpatialLabel): string => label.group ?? "";

@@ -16,6 +16,7 @@ import {
   DEFAULT_LEADER_WIDTH,
   RadialCandidateGenerator,
   hasAnchor,
+  labelDistanceFactors,
   worldUnitsPerPixel,
   type EngineOptions,
   type SpaceXrLabel,
@@ -304,6 +305,7 @@ export class LabelRuntime {
       const shown = node.isEnabled();
       const place = node.getAbsolutePosition();
       const visible = shown && !this.hides?.(place, eye);
+      if (visible) this.fade(entry, Vector3.Distance(eye, place));
       if (entry.laidOut) {
         const laidOut = entry.laidOut;
         this.locateAnchor(entry, frame);
@@ -382,6 +384,8 @@ export class LabelRuntime {
       const reference = facing ? Math.abs(node.scaling.y * label.size.referenceHeight) : Vector3.TransformNormal(new Vector3(0, label.size.referenceHeight, 0), nodeWorld).length();
       const unit = this.unitsPerPixel(camera, depth);
       if (reference > EPSILON && unit > 0) factor = (label.size.pixels * unit) / reference;
+      // Fewer pixels the farther it stands, by its distance curve.
+      factor *= labelDistanceFactors(label.distance, Vector3.Distance(head.globalPosition, anchor)).scale;
     }
     body.position.setAll(0);
     if (!facing) {
@@ -408,6 +412,17 @@ export class LabelRuntime {
     const scale = new Vector3(node.scaling.x * factor, node.scaling.y * factor, node.scaling.z * factor * mirror);
     const local = Matrix.Compose(scale, rotation, anchor).multiply(nodeWorld.clone().invert());
     local.decompose(body.scaling, body.rotationQuaternion!, body.position);
+  }
+
+  /**
+   * Gives a label the opacity its distance curve asks at a distance from the viewer. A mesh shared as instances
+   * keeps the opacity of the mesh it repeats: Babylon.js draws them with one.
+   */
+  private fade(entry: Entry, distance: number): void {
+    const curve = entry.label.distance;
+    if (curve?.opacity === undefined || curve.opacity === 1) return;
+    const opacity = labelDistanceFactors(curve, distance).opacity;
+    for (const mesh of entry.body.getChildMeshes(false)) if (mesh.getClassName() !== "InstancedMesh" && mesh.visibility !== opacity) mesh.visibility = opacity;
   }
 
   /** Length a CSS pixel covers in the scene at a view depth. */
@@ -482,6 +497,7 @@ export class LabelRuntime {
       ...(entry.laidOut.home ? { home: { x: entry.laidOut.home.x, y: entry.laidOut.home.y, z: entry.laidOut.home.z } } : {}),
       dimensions: { width: width * factor, height: height * factor },
       sizing: label.size ? "screen" : "world",
+      ...(label.size && label.distance ? { distance: label.distance } : {}),
       priority: label.priority ?? DEFAULT_LABEL_PRIORITY,
       visible: false,
       enabled: true,
